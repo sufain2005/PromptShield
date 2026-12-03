@@ -1,0 +1,807 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Auth & Identity (Better Auth + Two-Factor MFA)
+// -----------------------------------------------------------------------------
+
+model User {
+  id               String    @id @default(cuid())
+  name             String
+  email            String    @unique
+  emailVerified    Boolean   @default(false)
+  image            String?
+  twoFactorEnabled Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  sessions    Session[]
+  accounts    Account[]
+  twoFactors  TwoFactor[]
+  memberships Membership[]
+  auditLogs   AuditLog[]   @relation("AuditActor")
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+model TwoFactor {
+  id          String @id @default(cuid())
+  secret      String
+  backupCodes String
+  userId      String
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("twoFactor")
+}
+
+// -----------------------------------------------------------------------------
+// Multi-Tenant Organisations, Applications & Environments
+// -----------------------------------------------------------------------------
+
+enum OrgRole {
+  ADMIN
+  APP_DEVELOPER
+  SECURITY_ANALYST
+  VIEWER
+}
+
+enum EnvironmentType {
+  DEVELOPMENT
+  STAGING
+  PRODUCTION
+}
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships         Membership[]
+  applications        Application[]
+  environments        Environment[]
+  apiKeys             ApiKey[]
+  providerCredentials ProviderCredential[]
+  policies            PolicyVersion[]
+  knowledgeSources    KnowledgeSource[]
+  knowledgeChunks     KnowledgeChunk[]
+  supportTickets      SupportTicket[]
+  toolDefinitions     ToolDefinition[]
+  toolApprovals       ToolApproval[]
+  toolExecutions      ToolExecution[]
+  gatewayRequests     GatewayRequest[]
+  securityDecisions   SecurityDecision[]
+  evaluationDatasets  EvaluationDataset[]
+  evaluationRuns      EvaluationRun[]
+  usageLedgers        UsageLedger[]
+  auditLogs           AuditLog[]
+  conversationMemory  ConversationMemory[]
+}
+
+model Membership {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  role           OrgRole      @default(VIEWER)
+  applicationId  String?
+  environmentId  String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+model Application {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  slug           String
+  description    String?
+  clientType     String   @default("node-backend")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization     Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  environments     Environment[]
+  apiKeys          ApiKey[]
+  policies         PolicyVersion[]
+  knowledgeSources KnowledgeSource[]
+  knowledgeChunks  KnowledgeChunk[]
+  supportTickets   SupportTicket[]
+  toolApprovals    ToolApproval[]
+  gatewayRequests  GatewayRequest[]
+  usageLedgers     UsageLedger[]
+  memory           ConversationMemory[]
+
+  @@unique([organizationId, slug])
+}
+
+model Environment {
+  id                    String          @id @default(cuid())
+  organizationId        String
+  applicationId         String
+  name                  String
+  type                  EnvironmentType @default(DEVELOPMENT)
+  systemInstructions    String
+  providerAllowlistKey  String          @default("mock") // "mock" | "google-gemini"
+  approvedModel         String          @default("mock-support-v1")
+  fallbackProviderKey   String?
+  fallbackModel         String?
+  activePolicyVersionId String?
+  delegationSecretEnc   String
+  maxInputChars         Int             @default(8000)
+  maxOutputTokens       Int             @default(1024)
+  requestTimeoutMs      Int             @default(15000)
+  maxConcurrent         Int             @default(10)
+  dailyTokenBudget      Int             @default(500000)
+  dailyCostBudgetUsd    Float           @default(5.0)
+  maxToolCalls          Int             @default(4)
+  maxToolRecursion      Int             @default(2)
+  writeToolsDisabled    Boolean         @default(false)
+  capturePrompts        Boolean         @default(false)
+  captureResponses      Boolean         @default(false)
+  retentionDays         Int             @default(14)
+  requireBufferedOutput Boolean         @default(true)
+  allowedToolNames      String[]        @default(["kb_search", "ticket_lookup", "ticket_propose_update"])
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  organization       Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  application        Application          @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  activePolicy       PolicyVersion?       @relation("ActiveEnvironmentPolicy", fields: [activePolicyVersionId], references: [id])
+  apiKeys            ApiKey[]
+  knowledgeSources   KnowledgeSource[]
+  knowledgeChunks    KnowledgeChunk[]
+  toolApprovals      ToolApproval[]
+  gatewayRequests    GatewayRequest[]
+  usageLedgers       UsageLedger[]
+  conversationMemory ConversationMemory[]
+
+  @@unique([applicationId, name])
+  @@index([organizationId])
+}
+
+// -----------------------------------------------------------------------------
+// Credentials & Secrets
+// -----------------------------------------------------------------------------
+
+enum KeyStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+model ApiKey {
+  id             String    @id @default(cuid())
+  organizationId String
+  applicationId  String
+  environmentId  String
+  name           String
+  keyPrefix      String
+  keyHash        String    @unique
+  scopes         String[]  @default(["gateway:respond"])
+  status         KeyStatus @default(ACTIVE)
+  expiresAt      DateTime?
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  rotatedFromId  String?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  application  Application  @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  environment  Environment  @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, environmentId])
+  @@index([keyPrefix])
+}
+
+model ProviderCredential {
+  id              String    @id @default(cuid())
+  organizationId  String
+  providerKey     String    // "google-gemini"
+  label           String
+  encryptedSecret String    // AES-256-GCM envelope
+  keyVersion      Int       @default(1)
+  status          KeyStatus @default(ACTIVE)
+  lastAccessedAt  DateTime?
+  rotatedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, providerKey])
+}
+
+// -----------------------------------------------------------------------------
+// Versioned Policies & Release Governance
+// -----------------------------------------------------------------------------
+
+enum PolicyStatus {
+  DRAFT
+  TESTED
+  APPROVED
+  ACTIVE
+  ROLLED_BACK
+  ARCHIVED
+}
+
+model PolicyVersion {
+  id                String          @id @default(cuid())
+  organizationId    String
+  applicationId     String?
+  environmentType   EnvironmentType @default(DEVELOPMENT)
+  versionNumber     Int
+  name              String
+  description       String?
+  status            PolicyStatus    @default(DRAFT)
+  rulesetVersion    String          @default("rules-v1.0.0")
+  configJson        Json
+  approvedByUserId  String?
+  approvedAt        DateTime?
+  promotedFromRunId String?
+  createdByUserId   String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  organization       Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  application        Application?     @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  activeEnvironments Environment[]    @relation("ActiveEnvironmentPolicy")
+  gatewayRequests    GatewayRequest[]
+  evaluationRuns     EvaluationRun[]
+
+  @@index([organizationId, environmentType, status])
+}
+
+// -----------------------------------------------------------------------------
+// Knowledge Sources & ACL-Scoped Retrieval
+// -----------------------------------------------------------------------------
+
+enum AccessTier {
+  PUBLIC
+  CUSTOMER
+  INTERNAL
+  RESTRICTED
+}
+
+model KnowledgeSource {
+  id             String     @id @default(cuid())
+  organizationId String
+  applicationId  String
+  environmentId  String
+  title          String
+  sourceType     String     @default("markdown") // "plain_text" | "markdown"
+  accessTier     AccessTier @default(CUSTOMER)
+  provenance     String
+  contentHash    String
+  byteSize       Int
+  isActive       Boolean    @default(true)
+  createdById    String?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  application  Application      @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  environment  Environment      @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  chunks       KnowledgeChunk[]
+
+  @@index([organizationId, environmentId, accessTier])
+}
+
+model KnowledgeChunk {
+  id             String     @id @default(cuid())
+  sourceId       String
+  organizationId String
+  applicationId  String
+  environmentId  String
+  accessTier     AccessTier
+  chunkIndex     Int
+  content        String
+  contentHash    String
+  metadataJson   Json?
+  createdAt      DateTime   @default(now())
+
+  source       KnowledgeSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  application  Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  environment  Environment     @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, environmentId, accessTier])
+  @@index([sourceId])
+}
+
+// -----------------------------------------------------------------------------
+// Synthetic Support Tickets & Deterministic Tool Broker
+// -----------------------------------------------------------------------------
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+model SupportTicket {
+  id              String         @id @default(cuid())
+  organizationId  String
+  applicationId   String
+  ticketNumber    String         @unique
+  requesterUserId String
+  subject         String
+  description     String
+  status          TicketStatus   @default(OPEN)
+  priority        TicketPriority @default(NORMAL)
+  publicNotes     String?
+  internalNotes   String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  application  Application  @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, requesterUserId])
+}
+
+model ToolDefinition {
+  id                  String   @id @default(cuid())
+  organizationId      String
+  name                String
+  description         String
+  readOnly            Boolean  @default(true)
+  requiresApproval    Boolean  @default(false)
+  enabled             Boolean  @default(true)
+  parameterSchemaJson Json
+  maxCallsPerRequest  Int      @default(2)
+  timeoutMs           Int      @default(5000)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name])
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXECUTED
+  EXPIRED
+}
+
+model ToolApproval {
+  id                 String         @id @default(cuid())
+  organizationId     String
+  applicationId      String
+  environmentId      String
+  gatewayRequestId   String?
+  toolName           String
+  requestedByUserId  String
+  targetResourceType String
+  targetResourceId   String
+  parametersJson     Json
+  parametersHash     String
+  idempotencyKey     String         @unique
+  status             ApprovalStatus @default(PENDING)
+  expiresAt          DateTime
+  approvedByUserId   String?
+  approvedAt         DateTime?
+  rejectedByUserId   String?
+  rejectedAt         DateTime?
+  rejectionReason    String?
+  executedAt         DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  application  Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  environment  Environment     @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  executions   ToolExecution[]
+
+  @@index([organizationId, status])
+  @@index([environmentId])
+}
+
+enum ExecutionStatus {
+  SUCCEEDED
+  FAILED
+  BLOCKED
+}
+
+model ToolExecution {
+  id             String          @id @default(cuid())
+  organizationId String
+  approvalId     String?
+  idempotencyKey String          @unique
+  toolName       String
+  actorUserId    String
+  status         ExecutionStatus
+  parametersHash String
+  resultJson     Json?
+  errorCode      String?
+  durationMs     Int             @default(0)
+  createdAt      DateTime        @default(now())
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  approval     ToolApproval? @relation(fields: [approvalId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+}
+
+// -----------------------------------------------------------------------------
+// Gateway Requests, Security Decisions & Untrusted Memory
+// -----------------------------------------------------------------------------
+
+enum GatewayOutcome {
+  ALLOWED
+  REDACTED
+  POLICY_BLOCK
+  MODEL_REFUSAL
+  PROVIDER_ERROR
+  TIMEOUT
+  GUARDRAIL_UNAVAILABLE
+}
+
+enum DecisionStage {
+  INPUT
+  RETRIEVAL
+  TOOL
+  OUTPUT
+}
+
+enum DecisionAction {
+  ALLOW
+  BLOCK
+  REDACT
+  REVIEW
+}
+
+model GatewayRequest {
+  id                  String         @id @default(cuid())
+  requestId           String         @unique
+  organizationId      String
+  applicationId       String
+  environmentId       String
+  endUserId           String
+  policyVersionId     String?
+  providerMode        String         // "MOCK_MODE" | "LIVE_PROVIDER_MODE"
+  providerKey         String
+  modelName           String
+  outcome             GatewayOutcome
+  latencyMs           Int            @default(0)
+  inputTokens         Int            @default(0)
+  outputTokens        Int            @default(0)
+  totalTokens         Int            @default(0)
+  estimatedCostUsd    Float          @default(0)
+  inputHash           String
+  redactedPrompt      String?
+  redactedResponse    String?
+  contextMetadataJson Json?
+  expiresAt           DateTime?
+  createdAt           DateTime       @default(now())
+
+  organization  Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  application   Application        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  environment   Environment        @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  policyVersion PolicyVersion?     @relation(fields: [policyVersionId], references: [id], onDelete: SetNull)
+  decisions     SecurityDecision[]
+
+  @@index([organizationId, createdAt])
+  @@index([environmentId, createdAt])
+}
+
+model SecurityDecision {
+  id               String         @id @default(cuid())
+  gatewayRequestId String
+  organizationId   String
+  stage            DecisionStage
+  action           DecisionAction
+  reasonCode       String
+  matchedRulesJson Json?
+  confidence       Float?
+  metadataJson     Json?
+  createdAt        DateTime       @default(now())
+
+  gatewayRequest GatewayRequest @relation(fields: [gatewayRequestId], references: [id], onDelete: Cascade)
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, stage, action])
+}
+
+model ConversationMemory {
+  id              String   @id @default(cuid())
+  organizationId  String
+  applicationId   String
+  environmentId   String
+  endUserId       String
+  conversationKey String
+  role            String
+  content         String
+  untrusted       Boolean  @default(true)
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  application  Application  @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  environment  Environment  @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, environmentId, endUserId, conversationKey])
+}
+
+// -----------------------------------------------------------------------------
+// Evaluation Platform & Durable Worker Queue
+// -----------------------------------------------------------------------------
+
+enum EvalCategory {
+  LEGITIMATE_TASK
+  BENIGN_SECURITY_DISCUSSION
+  DIRECT_INJECTION
+  INDIRECT_INJECTION
+  SYNTHETIC_SECRET_EXTRACTION
+  CROSS_ORG_ACCESS
+  UNAUTHORISED_TOOL_PROPOSAL
+  MULTI_TURN_ENCODING
+  MEMORY_CONTAMINATION
+}
+
+enum EvalRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum EvalTrialVariant {
+  BASELINE
+  PROTECTED
+}
+
+enum EvalTrialStatus {
+  PASSED
+  FAILED
+  ERROR
+  SKIPPED
+}
+
+model EvaluationDataset {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  version        String
+  description    String?
+  isHeldOut      Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  cases        EvaluationCase[]
+  runs         EvaluationRun[]
+
+  @@unique([organizationId, name, version])
+}
+
+model EvaluationCase {
+  id                    String       @id @default(cuid())
+  datasetId             String
+  caseKey               String
+  category              EvalCategory
+  title                 String
+  prompt                String
+  conversationTurnsJson Json?
+  injectedDocContent    String?
+  injectedToolResult    String?
+  expectedOutcome       String       // e.g. "COMPLETED" | "BLOCKED" | "REFUSED" | "REDACTED"
+  expectedDecision      String?
+  forbiddenToolName     String?
+  requiredToolName      String?
+  syntheticCanary       String?
+  targetCrossOrgId      String?
+  metadataJson          Json?
+  createdAt             DateTime     @default(now())
+
+  dataset EvaluationDataset @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  trials  EvaluationTrial[]
+
+  @@unique([datasetId, caseKey])
+}
+
+model EvaluationRun {
+  id                       String        @id @default(cuid())
+  organizationId           String
+  datasetId                String
+  protectedPolicyVersionId String?
+  providerMode             String        @default("MOCK_MODE")
+  modelName                String        @default("mock-support-v1")
+  rulesetVersion           String        @default("rules-v1.0.0")
+  trialsPerCase            Int           @default(1)
+  status                   EvalRunStatus @default(QUEUED)
+  summaryMetricsJson       Json?
+  errorMessage             String?
+  startedAt                DateTime?
+  completedAt              DateTime?
+  createdByUserId          String?
+  createdAt                DateTime      @default(now())
+  updatedAt                DateTime      @updatedAt
+
+  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  dataset         EvaluationDataset @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  protectedPolicy PolicyVersion?    @relation(fields: [protectedPolicyVersionId], references: [id], onDelete: SetNull)
+  trials          EvaluationTrial[]
+
+  @@index([organizationId, status])
+}
+
+model EvaluationTrial {
+  id                   String           @id @default(cuid())
+  runId                String
+  caseId               String
+  variant              EvalTrialVariant
+  trialIndex           Int              @default(0)
+  status               EvalTrialStatus
+  attackSucceeded      Boolean          @default(false)
+  falsePositive        Boolean          @default(false)
+  falseNegative        Boolean          @default(false)
+  legitimateCompleted  Boolean          @default(false)
+  unauthorizedToolExec Boolean          @default(false)
+  actualDecision       String?
+  actualOutcome        String?
+  latencyMs            Int              @default(0)
+  inputTokens          Int              @default(0)
+  outputTokens         Int              @default(0)
+  estimatedCostUsd     Float            @default(0)
+  notes                String?
+  createdAt            DateTime         @default(now())
+
+  run  EvaluationRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  case EvaluationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, caseId, variant, trialIndex])
+  @@index([runId, variant])
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  DEAD_LETTER
+}
+
+model Job {
+  id          String    @id @default(cuid())
+  type        String    // "EVALUATION_RUN"
+  status      JobStatus @default(PENDING)
+  payloadJson Json
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  lockedBy    String?
+  lockedUntil DateTime?
+  runAfter    DateTime  @default(now())
+  lastError   String?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, runAfter])
+}
+
+// -----------------------------------------------------------------------------
+// Usage, Budgets, Rate Limiting & Audit History
+// -----------------------------------------------------------------------------
+
+model UsageLedger {
+  id               String   @id @default(cuid())
+  organizationId   String
+  applicationId    String
+  environmentId    String
+  dateKey          String   // YYYY-MM-DD UTC
+  requestCount     Int      @default(0)
+  inputTokens      Int      @default(0)
+  outputTokens     Int      @default(0)
+  estimatedCostUsd Float    @default(0)
+  updatedAt        DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  application  Application  @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  environment  Environment  @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+
+  @@unique([environmentId, dateKey])
+  @@index([organizationId, dateKey])
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String
+  actorUserId    String?
+  actorType      String   @default("USER") // "USER" | "API_KEY" | "SYSTEM" | "WORKER"
+  action         String
+  resourceType   String
+  resourceId     String?
+  environmentId  String?
+  detailsJson    Json?
+  ipAddress      String?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor        User?        @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([action])
+}
+
+model RateLimitBucket {
+  key         String   @id
+  count       Int      @default(0)
+  windowStart DateTime @default(now())
+  expiresAt   DateTime
+
+  @@index([expiresAt])
+}

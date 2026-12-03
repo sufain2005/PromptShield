@@ -1,0 +1,48 @@
+{
+  "name": "promptshield",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI security gateway, policy governance console, and evaluation platform",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --env-file-if-exists=.env ./node_modules/vitest/vitest.mjs run",
+    "test:watch": "node --env-file-if-exists=.env ./node_modules/vitest/vitest.mjs",
+    "worker": "tsx --env-file-if-exists=.env src/worker/eval-worker.ts",
+    "worker:once": "tsx --env-file-if-exists=.env src/worker/eval-worker.ts --once",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "tsx --env-file-if-exists=.env prisma/seed.ts",
+    "db:backup": "tsx --env-file-if-exists=.env scripts/backup-db.ts",
+    "db:restore": "tsx --env-file-if-exists=.env scripts/restore-db.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^3.7.0",
+    "@prisma/client": "^6.19.3",
+    "better-auth": "^1.7.29",
+    "lucide-react": "^1.87.0",
+    "next": "^16.5.0",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "eslint": "^9.0.0",
+    "eslint-config-next": "^16.5.0",
+    "prisma": "^6.19.3",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
+    "typescript": "^5.8.0",
+    "vitest": "^4.0.0"
+  }
+}
